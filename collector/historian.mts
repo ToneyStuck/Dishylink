@@ -24,7 +24,8 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, ServerResponse, type IncomingMessage } from "node:http";
+import { gzip } from "node:zlib";
 import { networkInterfaces } from "node:os";
 import {
   identityFromEnv,
@@ -1615,14 +1616,33 @@ export function handleRequest(request: IncomingMessage, response: ServerResponse
   if (url.pathname === "/api/samples") {
     const minutes = Math.min(360, Math.max(1, Number(url.searchParams.get("minutes") ?? 360)));
     const cutoffMs = Date.now() - minutes * 60_000;
+    const body = JSON.stringify({
+      samples: latestSamples
+        .filter((sample) => sample.timestampMs >= cutoffMs)
+        .map(compactSample),
+    });
     response.setHeader("Content-Type", "application/json");
-    response.end(
-      JSON.stringify({
-        samples: latestSamples
-          .filter((sample) => sample.timestampMs >= cutoffMs)
-          .map(compactSample),
-      }),
-    );
+    response.setHeader("Vary", "Origin, Accept-Encoding");
+    // ponytail: gzip covers browser backfill; add other encodings if a client needs them.
+    const acceptsGzip = response instanceof ServerResponse &&
+      request.headers["accept-encoding"]?.split(",").some((coding) => {
+        const [name, quality = "q=1"] = coding.trim().toLowerCase().split(/\s*;\s*/);
+        return name === "gzip" && /^q\s*=\s*(?:1(?:\.0{0,3})?|0\.\d{1,3})$/.test(quality)
+          && Number(quality.split("=")[1]) > 0;
+      });
+    if (!acceptsGzip) {
+      response.end(body);
+      return;
+    }
+    gzip(body, { level: 1 }, (error, compressed) => {
+      if (response.destroyed) return;
+      if (error) {
+        response.end(body);
+        return;
+      }
+      response.setHeader("Content-Encoding", "gzip");
+      response.end(compressed);
+    });
     return;
   }
   if (url.pathname === "/api/radio") {

@@ -45,7 +45,15 @@ export default defineConfig(({ command }) => ({
             preload: { input: "electron/preload.ts" },
           }),
         ]
-      : []),
+      : [{
+          name: "preload-history",
+          apply: "build" as const,
+          transformIndexHtml: () => [{
+            tag: "link",
+            attrs: { rel: "preload", href: "/api/samples?minutes=360", as: "fetch", crossorigin: true },
+            injectTo: "head-prepend" as const,
+          }],
+        }]),
   ],
   resolve: {
     alias: {
